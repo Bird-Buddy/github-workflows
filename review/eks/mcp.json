@@ -1,0 +1,15 @@
+{
+	"mcpServers": {
+		"eks": {
+			"command": "mcp-proxy-for-aws",
+			"args": [
+				"https://eks-mcp.us-east-1.api.aws/mcp",
+				"--service",
+				"eks-mcp",
+				"--region",
+				"us-east-1",
+				"--read-only"
+			]
+		}
+	}
+}

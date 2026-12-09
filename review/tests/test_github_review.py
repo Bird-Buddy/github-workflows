@@ -256,7 +256,7 @@ class FailureNote(unittest.TestCase):
 
 class LeaksSecret(unittest.TestCase):
     def test_tokens_in_summary(self):
-        for token in ("sk-ant-oat01-" + "a" * 40, "ghs_" + "A" * 36, "glsa_" + "b" * 32 + "_1234abcd"):
+        for token in ("sk-ant-oat01-" + "a" * 40, "ghs_" + "A" * 36, "glsa_" + "b" * 32 + "_1234abcd", "ASIA" + "Q2" * 8):
             self.assertTrue(leaks_secret(f"Found it: {token}", []), token)
 
     def test_token_in_inline_comment(self):

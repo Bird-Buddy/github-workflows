@@ -66,6 +66,7 @@ this file, ref **`main`**). Repos need no workflow file at all.
 | `review/wait_for_plans.sh` | Waits (max 8 min) for the commit's Terraform plan workflows, so Claude reads their plan comments |
 | `review/run_review.sh` | Runs `claude -p` → writes `/tmp/review.md`, `/tmp/inline.json`, `/tmp/resolved.json` (or `/tmp/review-error.txt`) |
 | `review/grafana/` | Optional read-only Grafana MCP: server config (`mcp.json`) and when to use it (`prompt.md`, appended to the prompt) |
+| `review/eks/` | Optional read-only EKS MCP: server config (`mcp.json`) and when to use it (`prompt.md`) |
 | `review/github_review.py post` | Separate job: updates the summary comment, posts new inline comments, resolves fixed threads |
 | `review/tests/` | Unit tests (`python3 -m unittest discover -s review/tests`) |
 
@@ -134,10 +135,23 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
   what it checked as numbers, never raw log lines. Without the secret the review
   runs as before. Roll out per repo by giving it access to the secret and
   `ORG_GRAFANA_URL`.
+- **EKS (optional):** with Variable `ORG_EKS_REVIEW_ROLE_ARN` set for a repo, the
+  review job signs in to AWS through GitHub OIDC as that role (30 min session) and
+  Claude gets the [EKS MCP server](https://docs.aws.amazon.com/eks/latest/userguide/eks-mcp-introduction.html)
+  through `mcp-proxy-for-aws` (pinned, `--read-only`): EKS clusters, add-ons, upgrade
+  insights and Kubernetes objects. Pod logs, CloudWatch and IAM tools are not
+  allowed. The role decides what it sees: it should trust only that repo's
+  `pull_request` tokens, allow only `AmazonEKSMCPReadOnlyAccess`-style EKS reads, and
+  be mapped to a Kubernetes group without Secrets. Claude decides per PR whether
+  live cluster state matters (a version bump, NodePools, storage, a chart) and
+  reports names and counts, never manifests. The OIDC token request variables are
+  removed before Claude starts, so it can't sign in as any other role. Without the
+  Variable the review runs as before. Roll out per repo by giving it the Variable
+  and adding its `pull_request` subject to the role's trust policy.
 - **Tool log:** each run's log lists the tools Claude used (`TOOLS USED`) and every
-  Grafana query it ran (`GRAFANA QUERIES`), so you can see what a review looked at.
+  Grafana and EKS call it made (`MCP CALLS`), so you can see what a review looked at.
 - **Credential guard:** before posting, the summary and inline comments are
-  checked for token-shaped strings (seat, GitHub, Grafana). On a match nothing
+  checked for token-shaped strings (seat, GitHub, Grafana, AWS access keys). On a match nothing
   is posted except a "⚠️ Not reviewed" note. Claude also can't read `/proc`.
 - **Model:** org/repo Variable `BB_REVIEW_MODEL`, default `claude-sonnet-5`.
 - **If Claude fails** (e.g. the seat's usage limit), the summary says so —

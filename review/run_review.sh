@@ -7,6 +7,8 @@
 # Env: CLAUDE_CODE_OAUTH_TOKEN, GH_TOKEN, PR, REPO, REVIEW_MODEL, REVIEW_EFFORT.
 # Optional: GRAFANA_URL + GRAFANA_SERVICE_ACCOUNT_TOKEN (and mcp-grafana on PATH)
 # give Claude read-only Grafana tools (grafana/mcp.json, grafana/prompt.md).
+# Optional: EKS_REVIEW_ROLE_ARN + AWS credentials for it (and mcp-proxy-for-aws on
+# PATH) give Claude read-only EKS tools (eks/mcp.json, eks/prompt.md).
 # Run from the checked-out PR repo (the model reads its files and CLAUDE.md).
 set -euo pipefail
 
@@ -19,20 +21,41 @@ fi
 
 prompt="$(sed -e "s|{{PR}}|${PR}|g" -e "s|{{REPO}}|${REPO}|g" "$here/prompt.md")"
 tools="Bash(gh pr view:*),Bash(gh pr diff:*),Read,Grep,Glob,Write"
-mcp_args=(--strict-mcp-config)
+mcp_configs=()
 
 # Read-only tools only; mcp.json also starts the server with --disable-write.
 grafana_tools="search_dashboards get_dashboard_summary get_dashboard_panel_queries list_datasources get_datasource
   query_prometheus list_prometheus_metric_names list_prometheus_label_names list_prometheus_label_values list_prometheus_metric_metadata
   query_loki_logs query_loki_stats query_loki_patterns list_loki_label_names list_loki_label_values"
 if [ -n "${GRAFANA_URL:-}" ] && [ -n "${GRAFANA_SERVICE_ACCOUNT_TOKEN:-}" ] && command -v mcp-grafana >/dev/null; then
-  mcp_args+=(--mcp-config "$here/grafana/mcp.json")
+  mcp_configs+=("$here/grafana/mcp.json")
   for t in $grafana_tools; do tools+=",mcp__grafana__$t"; done
   prompt+=$'\n\n'"$(cat "$here/grafana/prompt.md")"
   echo "Grafana tools: on"
 else
   echo "Grafana tools: off (no GRAFANA_URL / ORG_GRAFANA_VIEW_TOKEN, or mcp-grafana missing)"
 fi
+
+# Read-only tools without pod logs, CloudWatch logs/metrics or IAM; mcp.json also
+# starts the proxy with --read-only, and the role's IAM policy allows nothing more.
+eks_tools="list_eks_resources describe_eks_resource get_eks_insights get_eks_vpc_config
+  list_api_versions list_k8s_resources read_k8s_resource get_k8s_events search_eks_documentation"
+if [ -n "${EKS_REVIEW_ROLE_ARN:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && command -v mcp-proxy-for-aws >/dev/null; then
+  mcp_configs+=("$here/eks/mcp.json")
+  for t in $eks_tools; do tools+=",mcp__eks__$t"; done
+  prompt+=$'\n\n'"$(cat "$here/eks/prompt.md")"
+  echo "EKS tools: on"
+else
+  echo "EKS tools: off (no ORG_EKS_REVIEW_ROLE_ARN / AWS credentials, or mcp-proxy-for-aws missing)"
+fi
+
+mcp_args=(--strict-mcp-config)
+[ "${#mcp_configs[@]}" -eq 0 ] || mcp_args+=(--mcp-config "${mcp_configs[@]}")
+
+# The job may request GitHub OIDC tokens (for the EKS role, fetched in an earlier
+# step). Claude doesn't need to: without these it can't assume any other role
+# that trusts this repo.
+unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 
 # stream-json logs every tool call (summarised below); its last line is the same
 # result object --output-format json gives, kept in /tmp/claude-out.json.
@@ -43,7 +66,7 @@ claude -p "$prompt" \
   --output-format stream-json --verbose \
   "${mcp_args[@]}" \
   --allowedTools "$tools" \
-  --disallowedTools "Read(//proc/**)" > /tmp/claude-stream.jsonl || status=$?
+  --disallowedTools "Read(//proc/**),mcp__eks__get_pod_logs,mcp__eks__get_cloudwatch_logs" > /tmp/claude-stream.jsonl || status=$?
 jq -c 'select(.type == "result")' /tmp/claude-stream.jsonl 2>/dev/null | tail -n 1 > /tmp/claude-out.json || true
 cat /tmp/claude-out.json
 
@@ -59,8 +82,8 @@ fi
 tool_uses='select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")'
 echo "===== TOOLS USED ====="
 jq -r "$tool_uses | .name" /tmp/claude-stream.jsonl 2>/dev/null | sort | uniq -c | sort -rn || true
-echo "===== GRAFANA QUERIES ====="
-jq -r "$tool_uses | select(.name | startswith(\"mcp__grafana__\")) | \"\(.name | ltrimstr(\"mcp__grafana__\")) \(.input | tostring | .[:300])\"" \
+echo "===== MCP CALLS (Grafana, EKS) ====="
+jq -r "$tool_uses | select(.name | startswith(\"mcp__\")) | \"\(.name | ltrimstr(\"mcp__\")) \(.input | tostring | .[:300])\"" \
   /tmp/claude-stream.jsonl 2>/dev/null || true
 
 echo "===== TOKEN USAGE / COST (claude -p) ====="
