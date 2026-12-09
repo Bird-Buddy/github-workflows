@@ -35,9 +35,9 @@ STATE_PREFIX = "<!-- claude-pr-review:state "
 BODY_MARKER = "<!-- claude-pr-review:body -->"
 HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 SUGGESTION_FENCE = re.compile(r"^(\s*(?:`{3,}|~{3,}))\s*suggestion\b", re.MULTILINE)
-# Tokens the review job can see (seat, GitHub, Grafana). Claude's output is untrusted:
+# Tokens the review job can see (seat, GitHub, Grafana, AWS). Claude's output is untrusted:
 # a PR could try to get it to quote one, so a match withholds the whole review.
-SECRET = re.compile(r"sk-ant-[\w-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{30,}|\bglsa_\w{20,}|\bglc_[\w+/=]{20,}")
+SECRET = re.compile(r"sk-ant-[\w-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{30,}|\bglsa_\w{20,}|\bglc_[\w+/=]{20,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
 THREADS_QUERY = (
     "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p)"
     "{reviewThreads(first:100){nodes{id isResolved path line originalLine"

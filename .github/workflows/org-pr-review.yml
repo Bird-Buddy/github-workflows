@@ -12,6 +12,8 @@
 # Model: org/repo Variable BB_REVIEW_MODEL, default claude-sonnet-5.
 # Grafana (optional): org secret ORG_GRAFANA_VIEW_TOKEN (Viewer service account) +
 # Variable ORG_GRAFANA_URL → Claude gets read-only Grafana tools (review/grafana/).
+# EKS (optional): Variable ORG_EKS_REVIEW_ROLE_ARN (an IAM role trusting this repo's
+# pull_request OIDC tokens) → Claude gets read-only EKS tools (review/eks/).
 #
 # Triggers: a ruleset-enforced workflow only fires on opened / reopened /
 # synchronize — NOT ready_for_review or labeled, whatever `types` says. So drafts
@@ -56,6 +58,9 @@ jobs:
       actions: read # wait_for_plans.sh: is a Terraform plan still running?
       contents: read
       pull-requests: read
+      # Sign in to AWS as the EKS review role (only where ORG_EKS_REVIEW_ROLE_ARN is
+      # set). run_review.sh unsets the token request variables before Claude starts.
+      id-token: write
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       inline_off: ${{ steps.prepare.outputs.inline_off }}
@@ -66,6 +71,8 @@ jobs:
       MCP_GRAFANA_VERSION: 2.3.0
       MCP_GRAFANA_SHA256: f808ea13d236e549a9fffa14b28398d30b5393623141307c916e26f5e7746671
       HAS_GRAFANA_TOKEN: ${{ secrets.ORG_GRAFANA_VIEW_TOKEN != '' }}
+      MCP_PROXY_FOR_AWS_VERSION: 2.0.0
+      EKS_REVIEW_ROLE_ARN: ${{ vars.ORG_EKS_REVIEW_ROLE_ARN }}
       PR: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -133,6 +140,29 @@ jobs:
           echo "${MCP_GRAFANA_SHA256}  /tmp/mcp-grafana.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf /tmp/mcp-grafana.tar.gz -C "$RUNNER_TEMP/bin" mcp-grafana
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The role trusts only this repo's pull_request tokens (see its IAM trust);
+      # a repo without the Variable skips both steps.
+      - name: AWS credentials for the EKS review role
+        if: steps.prepare.outputs.skip == 'false' && env.EKS_REVIEW_ROLE_ARN != ''
+        id: eks_aws
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ env.EKS_REVIEW_ROLE_ARN }}
+          role-session-name: claude-pr-review
+          role-duration-seconds: 1800
+          aws-region: us-east-1
+
+      - name: Install EKS MCP proxy (read-only EKS tools for Claude)
+        if: steps.eks_aws.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mcp-proxy-for-aws"
+          "$RUNNER_TEMP/mcp-proxy-for-aws/bin/pip" install --quiet "mcp-proxy-for-aws==${MCP_PROXY_FOR_AWS_VERSION}"
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$RUNNER_TEMP/mcp-proxy-for-aws/bin/mcp-proxy-for-aws" "$RUNNER_TEMP/bin/mcp-proxy-for-aws"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Wait for Terraform plans (Claude reads what merging applies)
