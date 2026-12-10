@@ -9,6 +9,8 @@
 # give Claude read-only Grafana tools (grafana/mcp.json, grafana/prompt.md).
 # Optional: EKS_REVIEW_ROLE_ARN + AWS credentials for it (and mcp-proxy-for-aws on
 # PATH) give Claude read-only EKS tools (eks/mcp.json, eks/prompt.md).
+# Optional: ORG_READ_TOKEN (GitHub App token, contents + pull requests read on the
+# org's repos) lets Claude read other Bird-Buddy repos (org/prompt.md).
 # Run from the checked-out PR repo (the model reads its files and CLAUDE.md).
 set -euo pipefail
 
@@ -49,6 +51,19 @@ else
   echo "EKS tools: off (no ORG_EKS_REVIEW_ROLE_ARN / AWS credentials, or mcp-proxy-for-aws missing)"
 fi
 
+# Claude's gh uses the org read token (it covers this repo too); the job's own
+# GH_TOKEN stays for everything outside Claude. `*` in the rule, not `:*`: the
+# path continues without a space.
+claude_gh_token="$GH_TOKEN"
+if [ -n "${ORG_READ_TOKEN:-}" ]; then
+  claude_gh_token="$ORG_READ_TOKEN"
+  tools+=",Bash(gh api repos/Bird-Buddy/*),Bash(gh search code *)"
+  prompt+=$'\n\n'"$(cat "$here/org/prompt.md")"
+  echo "Org repo reads: on"
+else
+  echo "Org repo reads: off (no ORG_REVIEW_READ_APP_CLIENT_ID / ORG_REVIEW_READ_APP_KEY, or a public repo)"
+fi
+
 mcp_args=(--strict-mcp-config)
 [ "${#mcp_configs[@]}" -eq 0 ] || mcp_args+=(--mcp-config "${mcp_configs[@]}")
 
@@ -60,7 +75,7 @@ unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 # stream-json logs every tool call (summarised below); its last line is the same
 # result object --output-format json gives, kept in /tmp/claude-out.json.
 status=0
-claude -p "$prompt" \
+GH_TOKEN="$claude_gh_token" claude -p "$prompt" \
   --model "$REVIEW_MODEL" \
   --effort "$REVIEW_EFFORT" \
   --output-format stream-json --verbose \
@@ -84,6 +99,10 @@ echo "===== TOOLS USED ====="
 jq -r "$tool_uses | .name" /tmp/claude-stream.jsonl 2>/dev/null | sort | uniq -c | sort -rn || true
 echo "===== MCP CALLS (Grafana, EKS) ====="
 jq -r "$tool_uses | select(.name | startswith(\"mcp__\")) | \"\(.name | ltrimstr(\"mcp__\")) \(.input | tostring | .[:300])\"" \
+  /tmp/claude-stream.jsonl 2>/dev/null || true
+
+echo "===== OTHER REPO READS ====="
+jq -r "$tool_uses | select(.name == \"Bash\") | .input.command // empty | select(test(\"^gh (api repos/Bird-Buddy/|search code)\")) | .[:300]" \
   /tmp/claude-stream.jsonl 2>/dev/null || true
 
 echo "===== TOKEN USAGE / COST (claude -p) ====="
