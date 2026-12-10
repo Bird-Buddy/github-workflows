@@ -14,6 +14,9 @@
 # Variable ORG_GRAFANA_URL → Claude gets read-only Grafana tools (review/grafana/).
 # EKS (optional): Variable ORG_EKS_REVIEW_ROLE_ARN (an IAM role trusting this repo's
 # pull_request OIDC tokens) → Claude gets read-only EKS tools (review/eks/).
+# Other repos (optional): org Variable ORG_REVIEW_READ_APP_CLIENT_ID + org secret
+# ORG_REVIEW_READ_APP_KEY (a GitHub App with contents + pull requests read) →
+# Claude can read the org's other repos (review/org/). Private repos only.
 #
 # Triggers: a ruleset-enforced workflow only fires on opened / reopened /
 # synchronize — NOT ready_for_review or labeled, whatever `types` says. So drafts
@@ -73,6 +76,8 @@ jobs:
       HAS_GRAFANA_TOKEN: ${{ secrets.ORG_GRAFANA_VIEW_TOKEN != '' }}
       MCP_PROXY_FOR_AWS_VERSION: 2.0.0
       EKS_REVIEW_ROLE_ARN: ${{ vars.ORG_EKS_REVIEW_ROLE_ARN }}
+      REVIEW_READ_APP_CLIENT_ID: ${{ vars.ORG_REVIEW_READ_APP_CLIENT_ID }}
+      HAS_REVIEW_READ_KEY: ${{ secrets.ORG_REVIEW_READ_APP_KEY != '' }}
       PR: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -165,6 +170,22 @@ jobs:
           ln -sf "$RUNNER_TEMP/mcp-proxy-for-aws/bin/mcp-proxy-for-aws" "$RUNNER_TEMP/bin/mcp-proxy-for-aws"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # Read-only token for the org's other repos. Private repos only, so a public
+      # repo's review can't quote private code into its comments.
+      - name: Read token for other Bird-Buddy repos
+        if: >-
+          steps.prepare.outputs.skip == 'false' && env.REVIEW_READ_APP_CLIENT_ID != '' &&
+          env.HAS_REVIEW_READ_KEY == 'true' && github.event.repository.private
+        id: org_read
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ env.REVIEW_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_REVIEW_READ_APP_KEY }}
+          owner: Bird-Buddy
+          permission-contents: read
+          permission-pull-requests: read
+
       - name: Wait for Terraform plans (Claude reads what merging applies)
         if: steps.prepare.outputs.skip == 'false'
         continue-on-error: true
@@ -177,6 +198,7 @@ jobs:
         env:
           GRAFANA_URL: ${{ vars.ORG_GRAFANA_URL }}
           GRAFANA_SERVICE_ACCOUNT_TOKEN: ${{ secrets.ORG_GRAFANA_VIEW_TOKEN }}
+          ORG_READ_TOKEN: ${{ steps.org_read.outputs.token }}
         run: bash "$REVIEW_TOOLS/run_review.sh"
 
       - name: Hand Claude's output to the post job
