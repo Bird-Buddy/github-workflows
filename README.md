@@ -177,6 +177,23 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
 - Remove a repo's own `pr-review.yml` caller when it's covered by the ruleset,
   or it gets two reviews per PR.
 
+#### Connectors at a glance
+
+Each connector is off until a repo is given its settings (org settings → Secrets
+and variables → Actions, *Selected repositories*). Details in the bullets above.
+
+| Connector | What Claude can read | Turn it on for a repo | Lives outside GitHub | Log line |
+|---|---|---|---|---|
+| Grafana | Dashboards, Prometheus, Loki (read-only, 7-day max range) | secret `ORG_GRAFANA_VIEW_TOKEN` + Variable `ORG_GRAFANA_URL` | Grafana Viewer service account | `Grafana tools: on` |
+| EKS | Clusters, add-ons, upgrade insights, Kubernetes objects (no Secrets, logs or IAM) | Variable `ORG_EKS_REVIEW_ROLE_ARN` | IAM role trusting this workflow via OIDC; EKS access entry to a group without Secrets | `EKS tools: on` |
+| Other repos | Contents and PRs of repos the App is installed on (private repos only) | Variable `ORG_REVIEW_READ_APP_CLIENT_ID` + secret `ORG_REVIEW_READ_APP_KEY` + App installed on the repo | GitHub App (Contents: read, Pull requests: read) | `Org repo reads: on` |
+
+Which repos have which connector lives in the org settings, not in this (public)
+repo. Read it from the API rather than keeping a list by hand: a repo's
+`actions/organization-variables` and `actions/organization-secrets` show what it
+gets. A new connector is a `review/<name>/` folder (prompt, tool list), a step
+gated on its Variable or secret, a log line, and a row here.
+
 ## Versioning (release channel)
 
 Callers pin to the **`@stable`** channel, not `@main`:
