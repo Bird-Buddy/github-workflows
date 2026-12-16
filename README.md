@@ -155,7 +155,8 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
   between tags, definitions and consumers in other repos. Install the App on
   selected repos, not all: the installation is the list of repos a review can
   read, whoever opened the PR, so keep restricted repos off it. The Variable and
-  secret's selected repos decide which reviews get the token. Private repos only,
+  secret's selected repos decide which reviews get the token; a repo that gets
+  them without the App installed reviews as before (reads off). Private repos only,
   so a public repo's review can't quote private code. Without them the review
   runs as before.
 - **Tool log:** each run's log lists the tools Claude used (`TOOLS USED`) and every

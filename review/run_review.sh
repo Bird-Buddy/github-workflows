@@ -51,17 +51,18 @@ else
   echo "EKS tools: off (no ORG_EKS_REVIEW_ROLE_ARN / AWS credentials, or mcp-proxy-for-aws missing)"
 fi
 
-# Claude's gh uses the org read token (it covers this repo too); the job's own
+# Claude's gh uses the org read token, which must cover this repo too (gh pr
+# view/diff), so it's used only when the App is installed here. The job's own
 # GH_TOKEN stays for everything outside Claude. `*` in the rule, not `:*`: the
 # path continues without a space.
 claude_gh_token="$GH_TOKEN"
-if [ -n "${ORG_READ_TOKEN:-}" ]; then
+if [ -n "${ORG_READ_TOKEN:-}" ] && GH_TOKEN="$ORG_READ_TOKEN" gh api "repos/$REPO" --silent 2>/dev/null; then
   claude_gh_token="$ORG_READ_TOKEN"
   tools+=",Bash(gh api repos/Bird-Buddy/*),Bash(gh search code *)"
   prompt+=$'\n\n'"$(cat "$here/org/prompt.md")"
   echo "Org repo reads: on"
 else
-  echo "Org repo reads: off (no ORG_REVIEW_READ_APP_CLIENT_ID / ORG_REVIEW_READ_APP_KEY, or a public repo)"
+  echo "Org repo reads: off (no ORG_REVIEW_READ_APP_CLIENT_ID / ORG_REVIEW_READ_APP_KEY, a public repo, or the App isn't installed on $REPO)"
 fi
 
 mcp_args=(--strict-mcp-config)
