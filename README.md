@@ -150,11 +150,14 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
   Variable the review runs as before. Roll out per repo by giving it the Variable.
 - **Other repos (optional):** with org Variable `ORG_REVIEW_READ_APP_CLIENT_ID` and
   org secret `ORG_REVIEW_READ_APP_KEY` (a GitHub App with only Contents: read and
-  Pull requests: read, installed on the org), the review job mints a short-lived
-  read token and Claude may run `gh api repos/<org>/...` and `gh search code`
-  with it: module diffs between tags, definitions and consumers in other repos.
-  Private repos only, so a public repo's review can't quote private code. Without
-  them the review runs as before.
+  Pull requests: read), the review job mints a short-lived read token and Claude
+  may run `gh api repos/<org>/...` and `gh search code` with it: module diffs
+  between tags, definitions and consumers in other repos. Install the App on
+  selected repos, not all: the installation is the list of repos a review can
+  read, whoever opened the PR, so keep restricted repos off it. The Variable and
+  secret's selected repos decide which reviews get the token. Private repos only,
+  so a public repo's review can't quote private code. Without them the review
+  runs as before.
 - **Tool log:** each run's log lists the tools Claude used (`TOOLS USED`) and every
   Grafana and EKS call it made (`MCP CALLS`) and every other-repo read
   (`OTHER REPO READS`), so you can see what a review looked at.
