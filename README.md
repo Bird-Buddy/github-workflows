@@ -136,8 +136,9 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
   what it checked as numbers, never raw log lines. Without the secret the review
   runs as before. Roll out per repo by giving it access to the secret and
   `ORG_GRAFANA_URL`.
-- **EKS (optional):** with Variable `ORG_EKS_REVIEW_ROLE_ARN` set for a repo, the
-  review job signs in to AWS through GitHub OIDC as that role (30 min session) and
+- **EKS (optional):** with Variable `ORG_EKS_REVIEW_ROLE_ARN` (development) and/or
+  `ORG_EKS_REVIEW_PROD_ROLE_ARN` (production) set for a repo, the review job signs
+  in to AWS through GitHub OIDC as that account's role (30 min session) and
   Claude gets the [EKS MCP server](https://docs.aws.amazon.com/eks/latest/userguide/eks-mcp-introduction.html)
   through `mcp-proxy-for-aws` (pinned, `--read-only`): EKS clusters, add-ons, upgrade
   insights and Kubernetes objects. Pod logs, CloudWatch and IAM tools are not
@@ -148,6 +149,10 @@ to this repo (e.g. `ORG_GITHUB_READ_TOKEN`) to the "Fetch review tooling" step.
   reports names and counts, never manifests. The OIDC token request variables are
   removed before Claude starts, so it can't sign in as any other role. Without the
   Variable the review runs as before. Roll out per repo by giving it the Variable.
+  Each account is its own MCP server (`mcp__eks__*` development,
+  `mcp__eks_prod__*` production) with its own AWS profile, so neither can use the
+  other's credentials; the credentials file is outside the repo and denied to
+  Claude's Read/Grep, and the credentials are not in Claude's environment.
 - **Other repos (optional):** with org Variable `ORG_REVIEW_READ_APP_CLIENT_ID` and
   org secret `ORG_REVIEW_READ_APP_KEY` (a GitHub App with only Contents: read and
   Pull requests: read), the review job mints a short-lived read token and Claude
@@ -185,7 +190,7 @@ and variables → Actions, *Selected repositories*). Details in the bullets abov
 | Connector | What Claude can read | Turn it on for a repo | Lives outside GitHub | Log line |
 |---|---|---|---|---|
 | Grafana | Dashboards, Prometheus, Loki (read-only, 7-day max range) | secret `ORG_GRAFANA_VIEW_TOKEN` + Variable `ORG_GRAFANA_URL` | Grafana Viewer service account | `Grafana tools: on` |
-| EKS | Clusters, add-ons, upgrade insights, Kubernetes objects (no Secrets, logs or IAM) | Variable `ORG_EKS_REVIEW_ROLE_ARN` | IAM role trusting this workflow via OIDC; EKS access entry to a group without Secrets | `EKS tools: on` |
+| EKS | Clusters, add-ons, upgrade insights, Kubernetes objects (no Secrets, logs or IAM), per account | Variable `ORG_EKS_REVIEW_ROLE_ARN` (development) and/or `ORG_EKS_REVIEW_PROD_ROLE_ARN` (production) | IAM role trusting this workflow via OIDC; EKS access entry to a group without Secrets | `EKS tools: on (eks eks_prod)` |
 | Other repos | Contents and PRs of repos the App is installed on (private repos only) | Variable `ORG_REVIEW_READ_APP_CLIENT_ID` + secret `ORG_REVIEW_READ_APP_KEY` + App installed on the repo | GitHub App (Contents: read, Pull requests: read) | `Org repo reads: on` |
 
 Which repos have which connector lives in the org settings, not in this (public)

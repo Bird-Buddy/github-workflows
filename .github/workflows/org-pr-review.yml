@@ -12,8 +12,10 @@
 # Model: org/repo Variable BB_REVIEW_MODEL, default claude-sonnet-5.
 # Grafana (optional): org secret ORG_GRAFANA_VIEW_TOKEN (Viewer service account) +
 # Variable ORG_GRAFANA_URL → Claude gets read-only Grafana tools (review/grafana/).
-# EKS (optional): Variable ORG_EKS_REVIEW_ROLE_ARN (an IAM role trusting this repo's
-# pull_request OIDC tokens) → Claude gets read-only EKS tools (review/eks/).
+# EKS (optional): Variable ORG_EKS_REVIEW_ROLE_ARN (development) and/or
+# ORG_EKS_REVIEW_PROD_ROLE_ARN (production), each an IAM role trusting this
+# workflow's pull_request OIDC tokens → Claude gets read-only EKS tools per
+# account (review/eks/).
 # Other repos (optional): org Variable ORG_REVIEW_READ_APP_CLIENT_ID + org secret
 # ORG_REVIEW_READ_APP_KEY (a GitHub App with contents + pull requests read) →
 # Claude can read the org's other repos (review/org/). Private repos only.
@@ -61,8 +63,9 @@ jobs:
       actions: read # wait_for_plans.sh: is a Terraform plan still running?
       contents: read
       pull-requests: read
-      # Sign in to AWS as the EKS review role (only where ORG_EKS_REVIEW_ROLE_ARN is
-      # set). run_review.sh unsets the token request variables before Claude starts.
+      # Sign in to AWS as the EKS review roles (only where ORG_EKS_REVIEW_ROLE_ARN /
+      # ORG_EKS_REVIEW_PROD_ROLE_ARN is set). run_review.sh unsets the token request
+      # variables before Claude starts.
       id-token: write
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
@@ -76,6 +79,7 @@ jobs:
       HAS_GRAFANA_TOKEN: ${{ secrets.ORG_GRAFANA_VIEW_TOKEN != '' }}
       MCP_PROXY_FOR_AWS_VERSION: 2.0.0
       EKS_REVIEW_ROLE_ARN: ${{ vars.ORG_EKS_REVIEW_ROLE_ARN }}
+      EKS_REVIEW_PROD_ROLE_ARN: ${{ vars.ORG_EKS_REVIEW_PROD_ROLE_ARN }}
       REVIEW_READ_APP_CLIENT_ID: ${{ vars.ORG_REVIEW_READ_APP_CLIENT_ID }}
       HAS_REVIEW_READ_KEY: ${{ secrets.ORG_REVIEW_READ_APP_KEY != '' }}
       PR: ${{ github.event.pull_request.number }}
@@ -147,9 +151,11 @@ jobs:
           tar -xzf /tmp/mcp-grafana.tar.gz -C "$RUNNER_TEMP/bin" mcp-grafana
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      # The role trusts only this repo's pull_request tokens (see its IAM trust);
-      # a repo without the Variable skips both steps.
-      - name: AWS credentials for the EKS review role
+      # One role per account (development, production); each trusts only this
+      # workflow's pull_request tokens (see its IAM trust). Credentials go to step
+      # outputs, not the environment: run_review.sh gives each EKS MCP server its
+      # own AWS profile. A repo without a Variable skips that account.
+      - name: AWS credentials for the EKS review role (development)
         if: steps.prepare.outputs.skip == 'false' && env.EKS_REVIEW_ROLE_ARN != ''
         id: eks_aws
         continue-on-error: true
@@ -159,9 +165,24 @@ jobs:
           role-session-name: claude-pr-review
           role-duration-seconds: 1800
           aws-region: us-east-1
+          output-credentials: true
+          output-env-credentials: false
+
+      - name: AWS credentials for the EKS review role (production)
+        if: steps.prepare.outputs.skip == 'false' && env.EKS_REVIEW_PROD_ROLE_ARN != ''
+        id: eks_aws_prod
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ env.EKS_REVIEW_PROD_ROLE_ARN }}
+          role-session-name: claude-pr-review
+          role-duration-seconds: 1800
+          aws-region: us-east-1
+          output-credentials: true
+          output-env-credentials: false
 
       - name: Install EKS MCP proxy (read-only EKS tools for Claude)
-        if: steps.eks_aws.outcome == 'success'
+        if: steps.eks_aws.outcome == 'success' || steps.eks_aws_prod.outcome == 'success'
         continue-on-error: true
         run: |
           python3 -m venv "$RUNNER_TEMP/mcp-proxy-for-aws"
@@ -199,6 +220,12 @@ jobs:
           GRAFANA_URL: ${{ vars.ORG_GRAFANA_URL }}
           GRAFANA_SERVICE_ACCOUNT_TOKEN: ${{ secrets.ORG_GRAFANA_VIEW_TOKEN }}
           ORG_READ_TOKEN: ${{ steps.org_read.outputs.token }}
+          EKS_DEV_AWS_ACCESS_KEY_ID: ${{ steps.eks_aws.outputs.aws-access-key-id }}
+          EKS_DEV_AWS_SECRET_ACCESS_KEY: ${{ steps.eks_aws.outputs.aws-secret-access-key }}
+          EKS_DEV_AWS_SESSION_TOKEN: ${{ steps.eks_aws.outputs.aws-session-token }}
+          EKS_PROD_AWS_ACCESS_KEY_ID: ${{ steps.eks_aws_prod.outputs.aws-access-key-id }}
+          EKS_PROD_AWS_SECRET_ACCESS_KEY: ${{ steps.eks_aws_prod.outputs.aws-secret-access-key }}
+          EKS_PROD_AWS_SESSION_TOKEN: ${{ steps.eks_aws_prod.outputs.aws-session-token }}
         run: bash "$REVIEW_TOOLS/run_review.sh"
 
       - name: Hand Claude's output to the post job
