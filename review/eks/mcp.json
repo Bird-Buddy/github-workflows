@@ -8,6 +8,8 @@
 				"eks-mcp",
 				"--region",
 				"us-east-1",
+				"--profile",
+				"eks-dev",
 				"--read-only"
 			]
 		}

@@ -7,8 +7,9 @@
 # Env: CLAUDE_CODE_OAUTH_TOKEN, GH_TOKEN, PR, REPO, REVIEW_MODEL, REVIEW_EFFORT.
 # Optional: GRAFANA_URL + GRAFANA_SERVICE_ACCOUNT_TOKEN (and mcp-grafana on PATH)
 # give Claude read-only Grafana tools (grafana/mcp.json, grafana/prompt.md).
-# Optional: EKS_REVIEW_ROLE_ARN + AWS credentials for it (and mcp-proxy-for-aws on
-# PATH) give Claude read-only EKS tools (eks/mcp.json, eks/prompt.md).
+# Optional: EKS_DEV_AWS_* / EKS_PROD_AWS_* (credentials of the EKS review role in
+# that account) and mcp-proxy-for-aws on PATH give Claude read-only EKS tools per
+# account (eks/mcp.json → mcp__eks__*, eks/mcp-prod.json → mcp__eks_prod__*).
 # Optional: ORG_READ_TOKEN (GitHub App token, contents + pull requests read on the
 # org's repos) lets Claude read other Bird-Buddy repos (org/prompt.md).
 # Run from the checked-out PR repo (the model reads its files and CLAUDE.md).
@@ -40,15 +41,37 @@ fi
 
 # Read-only tools without pod logs, CloudWatch logs/metrics or IAM; mcp.json also
 # starts the proxy with --read-only, and the role's IAM policy allows nothing more.
+# One MCP server per account, each with its own AWS profile (eks-dev, eks-prod)
+# in a credentials file Claude may not read (--disallowedTools below). The
+# credentials are removed from the environment before Claude starts.
 eks_tools="list_eks_resources describe_eks_resource get_eks_insights get_eks_vpc_config
   list_api_versions list_k8s_resources read_k8s_resource get_k8s_events search_eks_documentation"
-if [ -n "${EKS_REVIEW_ROLE_ARN:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && command -v mcp-proxy-for-aws >/dev/null; then
-  mcp_configs+=("$here/eks/mcp.json")
-  for t in $eks_tools; do tools+=",mcp__eks__$t"; done
+eks_dir="${RUNNER_TEMP:-/tmp}/eks-aws"
+mkdir -p "$eks_dir" && chmod 700 "$eks_dir"
+export AWS_SHARED_CREDENTIALS_FILE="$eks_dir/credentials" AWS_CONFIG_FILE="$eks_dir/config"
+: >"$AWS_SHARED_CREDENTIALS_FILE" && : >"$AWS_CONFIG_FILE" && chmod 600 "$AWS_SHARED_CREDENTIALS_FILE" "$AWS_CONFIG_FILE"
+eks_on=()
+# eks_account <server> <profile> <account>; reads EKS_<ACCOUNT>_AWS_* from the env.
+eks_account() {
+  local key="EKS_${3}_AWS_ACCESS_KEY_ID" secret="EKS_${3}_AWS_SECRET_ACCESS_KEY" session="EKS_${3}_AWS_SESSION_TOKEN"
+  [ -n "${!key:-}" ] && [ -n "${!secret:-}" ] && command -v mcp-proxy-for-aws >/dev/null || return 0
+  printf '[%s]\naws_access_key_id = %s\naws_secret_access_key = %s\naws_session_token = %s\n' \
+    "$2" "${!key}" "${!secret}" "${!session:-}" >>"$AWS_SHARED_CREDENTIALS_FILE"
+  local cfg="$here/eks/mcp.json"
+  [ "$1" = eks ] || cfg="$here/eks/mcp-prod.json"
+  mcp_configs+=("$cfg")
+  for t in $eks_tools; do tools+=",mcp__${1}__$t"; done
+  eks_on+=("$1")
+}
+eks_account eks eks-dev DEV
+eks_account eks_prod eks-prod PROD
+unset EKS_DEV_AWS_ACCESS_KEY_ID EKS_DEV_AWS_SECRET_ACCESS_KEY EKS_DEV_AWS_SESSION_TOKEN \
+  EKS_PROD_AWS_ACCESS_KEY_ID EKS_PROD_AWS_SECRET_ACCESS_KEY EKS_PROD_AWS_SESSION_TOKEN
+if [ "${#eks_on[@]}" -gt 0 ]; then
   prompt+=$'\n\n'"$(cat "$here/eks/prompt.md")"
-  echo "EKS tools: on"
+  echo "EKS tools: on (${eks_on[*]})"
 else
-  echo "EKS tools: off (no ORG_EKS_REVIEW_ROLE_ARN / AWS credentials, or mcp-proxy-for-aws missing)"
+  echo "EKS tools: off (no ORG_EKS_REVIEW_ROLE_ARN / ORG_EKS_REVIEW_PROD_ROLE_ARN credentials, or mcp-proxy-for-aws missing)"
 fi
 
 # Claude's gh uses the org read token, which must cover this repo too (gh pr
@@ -82,7 +105,7 @@ GH_TOKEN="$claude_gh_token" claude -p "$prompt" \
   --output-format stream-json --verbose \
   "${mcp_args[@]}" \
   --allowedTools "$tools" \
-  --disallowedTools "Read(//proc/**),mcp__eks__get_pod_logs,mcp__eks__get_cloudwatch_logs" > /tmp/claude-stream.jsonl || status=$?
+  --disallowedTools "Read(//proc/**),Read(/$eks_dir/**),mcp__eks__get_pod_logs,mcp__eks__get_cloudwatch_logs,mcp__eks_prod__get_pod_logs,mcp__eks_prod__get_cloudwatch_logs" > /tmp/claude-stream.jsonl || status=$?
 jq -c 'select(.type == "result")' /tmp/claude-stream.jsonl 2>/dev/null | tail -n 1 > /tmp/claude-out.json || true
 cat /tmp/claude-out.json
 
